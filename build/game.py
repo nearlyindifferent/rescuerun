@@ -112,28 +112,39 @@ def build():
     # ---------------- global variables & broadcasts ----------------
     for name, val in [("Score", 0), ("Water Level", WATER_START), ("Game State", "title"), ("Vertical Speed", 0)]:
         stage.add_variable(name, val)
-    for m in ["Start Game", "Supply Collected", "Game Won", "Game Lost"]:
+    stage.add_variable("Splash X", 0)
+    for m in ["Start Game", "Supply Collected", "Game Won", "Game Lost", "Splash Here"]:
         P.broadcast_id(m)
 
     # ---------------- Stage ----------------
-    stage.add_costume("Flooded Village", art.backdrop(), "svg", 240, 180)
+    if imported_art.available():                              # village picture + wooden decks at the exact platform positions
+        bg_png, bcx, bcy = imported_art.backdrop_png(PLATFORMS)
+        stage.add_costume("Flooded Village", bg_png, "png", bcx, bcy, resolution=imported_art.BITMAP_RES)
+    else:
+        stage.add_costume("Flooded Village", art.backdrop(), "svg", 240, 180)
     stage.script(blk("event_whenflagclicked"),
                  [blk("looks_switchbackdropto", BACKDROP="Flooded Village")])
 
     # ---------------- Sprite 1: Rescue Runner ----------------
     runner = P.sprite("Rescue Runner")
     if imported_art.available():                              # artwork made with an image generator (art_input/)
-        costumes, n_walk, _ = imported_art.runner_costumes()
+        costumes, n_walk, _, (helmet_walk, s_walk) = imported_art.runner_costumes()
         layout.WALK_FRAMES = n_walk
         for nm, png, rx, ry in costumes:
             runner.add_costume(nm, png, "png", rx, ry, resolution=imported_art.BITMAP_RES)   # rotation centre = feet
+        for nm, png, rx, ry in imported_art.swim_costumes(None, helmet_walk, s_walk, SWIM_DEPTH):
+            runner.add_costume(nm, png, "png", rx, ry, resolution=imported_art.BITMAP_RES)   # swimmer: water line on the surface
+        N_SWIM = 8
     else:                                                     # built-in vector artwork
         layout.WALK_FRAMES = 6
+        N_SWIM = 6
         for nm, d in art.runner_costumes().items():
             runner.add_costume(nm, d, "svg", art.RW / 2, art.RH)     # rotation centre = feet
+        for k in range(N_SWIM):                                      # (no swim pictures in the vector set: reuse the idle one)
+            runner.add_costume("swim %d" % (k + 1), art.runner_costumes()["idle"], "svg", art.RW / 2, art.RH)
     N_WALK = layout.WALK_FRAMES
     runner.props.update(layerOrder=3, x=RUNNER_START_X, y=GROUND_Y, rotationStyle="left-right")
-    for nm in ["Floor Y", "On Ground", "Moving", "Speed", "Walk Frame", "Was Wet"]:
+    for nm in ["Floor Y", "On Ground", "Moving", "Speed", "Walk Frame", "Was Wet", "Swimming"]:
         runner.add_variable(nm, 0)
     runner.add_sound("jump", SND["jump"])
     runner.add_sound("splash", SND["splash"])
@@ -197,8 +208,10 @@ def build():
             GT(X(), left - FEET_REACH), LT(X(), right + FEET_REACH),
             GT(Y(), top - LEDGE_GRAB), LT(var("Vertical Speed"), 1)),
             [setv("Floor Y", top)]))
-    runner.define("Find Floor", [setv("Floor Y", GROUND_Y)] + floor_checks, warp=True,
-                  comment="Works out how high the floor is under the runner: the street, or the top of a balcony/roof if the runner is above it and not rising.")
+    runner.define("Find Floor", [setv("Floor Y", GROUND_Y), setv("Swimming", 0)] + floor_checks + [
+        IF(GT(SUB(var("Water Level"), SWIM_DEPTH), var("Floor Y")), [
+            setv("Floor Y", SUB(var("Water Level"), SWIM_DEPTH)), setv("Swimming", 1)])], warp=True,
+                  comment="Works out how high the floor is under the runner: the street, or the top of a balcony/roof if the runner is above it and not rising. If the water is more than 30 deep, the water LIFTS the runner: the 'floor' is the water surface and the runner swims.")
 
     runner.define("Apply Gravity", [
         call("Find Floor"),
@@ -221,15 +234,20 @@ def build():
     runner.define("Pick Costume", [
         IFELSE(EQ(var("On Ground"), 0), [
             IFELSE(GT(var("Vertical Speed"), 0), [costume("jump")], [costume("fall")])],
-            [IFELSE(EQ(var("Moving"), 1), [
-                chg("Walk Frame", DIV(var("Speed"), WALK_SPEED)),
-                costume(JOIN("walk ", ADD(1, MOD(MATH("floor", var("Walk Frame")), N_WALK))))],
-                [costume("idle"), setv("Walk Frame", 0)])]),
+            [IFELSE(EQ(var("Swimming"), 1), [
+                chg("Walk Frame", ADD(0.25, MUL(0.25, var("Moving")))),
+                costume(JOIN("swim ", ADD(1, MOD(MATH("floor", var("Walk Frame")), N_SWIM))))],
+                [IFELSE(EQ(var("Moving"), 1), [
+                    chg("Walk Frame", DIV(var("Speed"), WALK_SPEED)),
+                    costume(JOIN("walk ", ADD(1, MOD(MATH("floor", var("Walk Frame")), N_WALK))))],
+                    [costume("idle"), setv("Walk Frame", 0)])])]),
+        IFELSE(AND(LT(Y(), var("Water Level")), EQ(var("Swimming"), 0)),
+               [blk("looks_seteffectto", fields={"EFFECT": "brightness"}, VALUE=-18)],
+               [blk("looks_seteffectto", fields={"EFFECT": "brightness"}, VALUE=0)]),
         IFELSE(LT(Y(), var("Water Level")),
-               [blk("looks_seteffectto", fields={"EFFECT": "brightness"}, VALUE=-18),
-                IF(EQ(var("Was Wet"), 0), [play("splash"), setv("Was Wet", 1)])],
-               [blk("looks_seteffectto", fields={"EFFECT": "brightness"}, VALUE=0), setv("Was Wet", 0)]),
-    ], comment="Jumping, falling, walking (a loop of walking pictures, one per step of the feet) or standing still. A runner standing in the water looks darker and wet.")
+               [IF(EQ(var("Was Wet"), 0), [play("splash"), setv("Splash X", X()), broadcast("Splash Here"), setv("Was Wet", 1)])],
+               [setv("Was Wet", 0)]),
+    ], comment="Jumping, falling, swimming (when the water has lifted the runner), walking (a loop of pictures, one per step of the feet) or standing still. Entering the water makes a splash.")
 
     # ---------------- Sprite 2: Emergency Supply ----------------
     supply = P.sprite("Emergency Supply")
@@ -271,11 +289,13 @@ def build():
             call("Pop In"),
             blk("control_repeat_until", CONDITION=OR(blk("sensing_touchingobject", TOUCHINGOBJECTMENU="Rescue Runner"),
                                                      NOT(EQ(var("Game State"), "playing"))), SUBSTACK=[
-                call("Float")]),
+                call("Float"),
+                IF(AND(LT(var("Base Y"), SUB(var("Water Level"), 10)), LT(var("Water Level"), 140)),
+                   [call("Pick Spot"), call("Pop In")])]),
             IF(EQ(var("Game State"), "playing"), [call("Collect Supply")]),
         ]),
         blk("looks_hide")],
-        comment="Show one supply at a time. Wait until the runner touches it, collect it, then show the next one.")
+        comment="Show one supply at a time. Wait until the runner touches it, collect it, then show the next one. If the rising water is about to cover the crate, move it somewhere dry.")
 
     supply.define("Check Spot", [
         setv("Spot OK", 1),
@@ -337,6 +357,13 @@ def build():
     water = P.sprite("Rising Water")
     for nm, d in art.water_costumes().items():
         water.add_costume(nm, d, "svg", art.WCX, art.WCY)       # rotation centre = the water surface
+    if imported_art.available():
+        for nm, png, rx, ry in imported_art.splash_costumes():
+            water.add_costume(nm, png, "png", rx, ry, resolution=imported_art.BITMAP_RES)
+    water.add_variable("Wave Frame", 0)
+    water.add_variable("Is Clone", 0)
+    water.add_variable("Splash Frame", 0)
+    water.add_variable("My X", 0)
     water.add_sound("alarm", SND["alarm"])
     water.add_variable("Warned", 0)
     water.props.update(layerOrder=1, x=0, y=WATER_START)   # behind the runner and supplies: the player is always visible
@@ -349,8 +376,27 @@ def build():
 
     water.script(blk("event_whenflagclicked"), [
         blk("control_forever", SUBSTACK=[
-            blk("looks_nextcostume"), blk("control_wait", DURATION=0.12)])],
+            chg("Wave Frame", 1),
+            costume(JOIN("wave ", ADD(1, MOD(var("Wave Frame"), art.WAVE_FRAMES)))),
+            blk("control_wait", DURATION=0.12)])],
         comment="Wave animation: 6 pictures of the water surface, forever.")
+
+    water.script(blk("event_whenbroadcastreceived", fields={"BROADCAST_OPTION": "Splash Here"}), [
+        IF(EQ(var("Is Clone"), 0), [blk("control_create_clone_of", CLONE_OPTION="_myself_")])],
+        comment="The runner just got wet: make a copy of this sprite (a clone) that plays the splash picture story.")
+
+    water.script(blk("control_start_as_clone"), [
+        setv("Is Clone", 1), setv("My X", var("Splash X")),
+        blk("looks_cleargraphiceffects"),
+        blk("looks_gotofrontback", fields={"FRONT_BACK": "front"}),
+        setv("Splash Frame", 0),
+        blk("control_repeat", TIMES=8, SUBSTACK=[
+            chg("Splash Frame", 1),
+            blk("motion_gotoxy", X=var("My X"), Y=var("Water Level")),
+            costume(JOIN("splash ", var("Splash Frame"))),
+            blk("control_wait", DURATION=0.05)]),
+        blk("control_delete_this_clone")],
+        comment="SPLASH CLONE: show the 8 splash pictures at the runner, then disappear.")
 
     water.script(blk("event_whenbroadcastreceived", fields={"BROADCAST_OPTION": "Start Game"}), [
         blk("looks_cleargraphiceffects"), setv("Warned", 0),

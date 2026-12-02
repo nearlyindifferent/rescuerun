@@ -1,5 +1,6 @@
 // Runs every test against the real Scratch VM.  Usage: node run_tests.js [sb3] [name-filter]
 const path = require('path');
+const { makeBot } = require('./harness/bot');
 const { openGame } = require('./harness/lib');
 const SB3 = path.resolve(process.argv[2] && !process.argv[2].startsWith('-') ? process.argv[2] : path.join(__dirname, '..', 'Rescue_Runner.sb3'));
 const FILTER = process.argv[3] || '';
@@ -129,31 +130,33 @@ test('L2 cannot double-jump in mid-air', async g => {
   for (let i = 0; i < 40; i++) { await g.step(1); peak = Math.max(peak, (await g.sprite('Rescue Runner')).y); }
   assert(peak - GROUND < 100, 'single jump height only, got ' + (peak - GROUND));
 });
-test('L2 lands on the left balcony, walks off its edge and drops back to the street', async g => {
-  await begin(g); await walkTo(g, -170);            // balcony spans -228..-118 at y=-45
-  let r = await jump(g, null, 1); near(r.y, -45, 0.001, 'standing on balcony');
-  await g.hold('ArrowRight', 30); r = await settle(g);
-  near(r.y, GROUND, 0.001, 'dropped to street after leaving balcony'); assert(r.x > -118, 'x past edge: ' + r.x);
+async function walkOff(g, key) {               // walk off the edge of whatever we stand on, then settle
+  const y0 = (await g.sprite('Rescue Runner')).y;
+  await g.key(key, true);
+  for (let i = 0; i < 200; i++) { await g.step(1); if ((await g.sprite('Rescue Runner')).y < y0 - 1) break; }
+  await g.key(key, false); return settle(g);
+}
+test('L2 left tower: street -> balcony -> deck -> roof, and back down again by walking off the edges', async g => {
+  await begin(g);
+  await walkTo(g, -190); let r = await jump(g, null, 1); near(r.y, -45, 0.001, 'on left balcony');
+  await walkTo(g, -175); r = await jump(g, null, 1); near(r.y, 25, 0.001, 'on left deck');
+  await walkTo(g, -165); r = await jump(g, null, 1); near(r.y, 102, 0.001, 'on left roof');
+  r = await walkOff(g, 'ArrowRight'); near(r.y, 25, 0.001, 'dropped from the roof onto the deck');
+  r = await walkOff(g, 'ArrowLeft'); near(r.y, -45, 0.001, 'dropped from the deck onto the balcony');
+  r = await walkOff(g, 'ArrowRight'); near(r.y, GROUND, 0.001, 'dropped from the balcony to the street');
 });
-test('L2 platform ladder: street -> balcony -> middle roof -> upper-left platform', async g => {
-  await begin(g); await walkTo(g, -170);
-  let r = await jump(g, null, 1); near(r.y, -45, 0.001, 'on balcony');
-  await walkTo(g, -125);
-  r = await jump(g, 'ArrowRight', 21); near(r.y, 25, 0.001, 'on middle roof, x=' + r.x);         // roof spans -72..42
-  await walkTo(g, -55);
-  r = await jump(g, 'ArrowLeft', 14); near(r.y, 95, 0.001, 'on upper-left platform, x=' + r.x);    // spans -232..-132
-});
-test('L2 every platform can be reached by jumping (street -> right balcony -> roof -> upper right)', async g => {
-  await begin(g); await walkTo(g, 170);
-  let r = await jump(g, null, 1); near(r.y, -45, 0.001, 'on right balcony');
-  await walkTo(g, 120);
-  r = await jump(g, 'ArrowLeft', 21); near(r.y, 25, 0.001, 'on middle roof from the right, x=' + r.x);
-  await walkTo(g, 35);
-  r = await jump(g, 'ArrowRight', 14); near(r.y, 95, 0.001, 'on upper-right platform, x=' + r.x);   // spans 98..192
+test('L2 right tower: street -> balcony -> deck -> roof, and back down again by walking off the edges', async g => {
+  await begin(g);
+  await walkTo(g, 195); let r = await jump(g, null, 1); near(r.y, -45, 0.001, 'on right balcony');
+  await walkTo(g, 175); r = await jump(g, null, 1); near(r.y, 25, 0.001, 'on right deck');
+  await walkTo(g, 165); r = await jump(g, null, 1); near(r.y, 95, 0.001, 'on right roof');
+  r = await walkOff(g, 'ArrowLeft'); near(r.y, 25, 0.001, 'dropped from the roof onto the deck');
+  r = await walkOff(g, 'ArrowRight'); near(r.y, -45, 0.001, 'dropped from the deck onto the balcony');
+  r = await walkOff(g, 'ArrowLeft'); near(r.y, GROUND, 0.001, 'dropped from the balcony to the street');
 });
 test('L2 jumping up through a platform from below does not snap onto it', async g => {
   await begin(g);
-  await walkTo(g, -140);                  // under the left balcony
+  await walkTo(g, -190);                  // under the left balcony
   await g.key(' ', true); await g.step(3); await g.key(' ', false);
   let maxy = -999; let ysAfterRise = [];
   for (let i = 0; i < 12; i++) { await g.step(1); const r = await g.sprite('Rescue Runner'); maxy = Math.max(maxy, r.y); }
@@ -331,11 +334,11 @@ test('L5 defeat: water at the top -> lose screen, state lost, runner worried, ev
   const w0 = Number(await g.v('Water Level')); await g.step(60); near(Number(await g.v('Water Level')), w0, 1e-9, 'water stopped');
   await g.step(300); assert(await g.v('Game State') === 'lost', 'still lost'); assert(Number(await g.v('Score')) === 1, 'score unchanged');
 });
-test('L5 defeat even if the runner is in mid-air: runner lands, never hangs in the sky', async g => {
+test('L5 defeat even if the runner is in mid-air: runner comes to rest, never hangs in the sky', async g => {
   await begin(g); await g.key(' ', true); await g.step(2); await g.key(' ', false); await g.step(3);
   assert((await g.sprite('Rescue Runner')).y > GROUND + 20, 'is in the air');
   await g.setV('Water Level', 175); await g.step(60);
-  near((await g.sprite('Rescue Runner')).y, GROUND, 0.001, 'landed');
+  near((await g.sprite('Rescue Runner')).y, 175 - LAYOUT.SWIM_DEPTH, 0.001, 'landed (floating on the water at the top)');
 });
 test('L5 win celebration returns the runner exactly to where it stood (hops are symmetric)', async g => {
   await begin(g); await walkTo(g, 170); await jump(g, null, 1);       // stand on the right balcony
@@ -418,7 +421,6 @@ test('L5 green flag on the win screen: waiting restart script is cancelled (SPAC
 });
 
 // ------------------------------------------------------------------ Loop 5: a bot plays whole games
-const { makeBot } = require('./harness/bot');
 async function botGame(g) {
   await begin(g); const startFrame = (await g.broadcasts()).filter(b => b.name === 'Start Game').pop().frame;
   const bot = makeBot(g, LAYOUT);
@@ -429,7 +431,7 @@ test('L5 BOT: a player who walks/jumps to every supply WINS the game with plenty
   const r = await botGame(g);
   console.log('        bot result:', JSON.stringify(r));
   assert(r.result === 'won', 'bot should win, got ' + r.result + ' with score ' + r.score);
-  assert(r.score === 10, 'score 10'); assert(r.seconds < 40, 'bot needed ' + r.seconds.toFixed(1) + ' s (water takes ~83 s)');
+  assert(r.score === 10, 'score 10'); assert(r.seconds < 50, 'bot needed ' + r.seconds.toFixed(1) + ' s (water takes ~81 s)');
 });
 test('L5 BOT-IDLE: a player who does nothing loses when the flood reaches the top', async g => {
   await begin(g); await g.step(3200);
@@ -493,6 +495,85 @@ test('L6 lose sound + flood alarm', async g => {
 test('L6 splash plays once when the runner gets wet', async g => {
   await begin(g); await g.setV('Water Level', -60); await g.step(20);
   assert((await g.sounds()).filter(s => s.sound === 'splash').length === 1, 'one splash');
+});
+
+// ------------------------------------------------------------------ Loop 7: swimming, splash, background
+const rvar = (g, name) => g.eval(n => { const t = vm.runtime.targets.find(t => t.getName() === 'Rescue Runner'); for (const id in t.variables) if (t.variables[id].name === n) return Number(t.variables[id].value); }, name);
+const clones = g => g.eval(() => vm.runtime.targets.filter(t => !t.isOriginal && t.sprite.name === 'Rising Water').map(t => ({ x: +t.x.toFixed(1), y: +t.y.toFixed(1), costume: t.getCostumes()[t.currentCostume].name, visible: t.visible })));
+const SD = LAYOUT.SWIM_DEPTH;
+
+test('L7 shallow water (less than 30 deep): the runner still walks, slower and darker', async g => {
+  await begin(g); await g.setV('Water Level', GROUND + 20); await g.step(8);
+  const r = await g.sprite('Rescue Runner'); near(r.y, GROUND, 0.001, 'still on the street'); assert(await rvar(g, 'Swimming') === 0, 'not swimming');
+  assert(r.brightness < 0, 'darker (wet): ' + r.brightness);
+});
+test('L7 deep water lifts the runner: it floats on the surface and swims, and rises with the flood', async g => {
+  await begin(g); await g.setV('Water Level', -50); await g.step(10);
+  let r = await g.sprite('Rescue Runner');
+  near(r.y, Number(await g.v('Water Level')) - SD, LAYOUT.WATER_RATE + 0.02, 'floating at Water Level - ' + SD); assert(r.costume.startsWith('swim '), 'swim costume: ' + r.costume);
+  assert(await rvar(g, 'Swimming') === 1 && await rvar(g, 'On Ground') === 1, 'swimming and "standing" on the water');
+  const seen = new Set(); for (let i = 0; i < 80; i++) { await g.step(1); seen.add((await g.sprite('Rescue Runner')).costume); }
+  assert([...seen].filter(c => c.startsWith('swim ')).length >= 6, 'swim animation plays: ' + [...seen]);
+  r = await g.sprite('Rescue Runner'); near(r.y, Number(await g.v('Water Level')) - SD, LAYOUT.WATER_RATE + 0.02, 'still riding the rising surface');
+});
+test('L7 no pop: the runner is lifted smoothly as the water passes 30 deep', async g => {
+  await begin(g); await g.setV('Water Level', GROUND + SD - 6); let prev = (await g.sprite('Rescue Runner')).y, maxJump = 0;
+  for (let i = 0; i < 160; i++) { await g.step(1); const y = (await g.sprite('Rescue Runner')).y; maxJump = Math.max(maxJump, Math.abs(y - prev)); prev = y; }
+  assert(prev > GROUND + 5, 'was lifted: ' + prev); assert(maxJump < 0.5, 'smooth lift, biggest step ' + maxJump);
+});
+test('L7 the runner can jump out of the water and swim again; walking speed in water is slow', async g => {
+  await begin(g); await g.setV('Water Level', -50); await g.step(10);
+  const y0 = (await g.sprite('Rescue Runner')).y; const x0 = (await g.sprite('Rescue Runner')).x;
+  await g.hold('ArrowRight', 10); await g.step(1); near((await g.sprite('Rescue Runner')).x - x0, 30, 0.01, 'swim speed 3 x 10 frames');
+  await g.key(' ', true); let peak = -999; const cs = new Set();
+  for (let i = 0; i < 60; i++) { await g.step(1); const r = await g.sprite('Rescue Runner'); peak = Math.max(peak, r.y); cs.add(r.costume); if (i === 2) await g.key(' ', false); }
+  assert(peak - y0 > 80 && peak - y0 < 100, 'jump height from the water: ' + (peak - y0)); assert(cs.has('jump') && cs.has('fall'), 'jump and fall pictures: ' + [...cs]);
+  assert((await g.sprite('Rescue Runner')).costume.startsWith('swim '), 'swimming again after landing');
+});
+test('L7 the runner can climb out of the water onto a deck above the surface', async g => {
+  await begin(g); await g.setV('Water Level', -20); await g.step(10);           // surface is above the left balcony (top -45)
+  await walkTo(g, -190); await g.step(30);
+  let r = await g.sprite('Rescue Runner');                                       // floating (water is 25 over the balcony, < 30) -> standing on the balcony
+  near(r.y, Math.max(-45, Number(await g.v('Water Level')) - SD), LAYOUT.WATER_RATE + 0.02, 'stands on the balcony / rides the surface');
+  await walkTo(g, -175); r = await jump(g, null, 1); assert(r.y >= 25 - 0.001 || r.y > -30, 'rose from the water towards the deck: ' + r.y);
+});
+test('L7 never under water: through a whole bot game the runner is never lower than 30 under the surface', async g => {
+  await begin(g); await g.eval(() => { window.__trace = []; });
+  const bot = makeBot(g, LAYOUT); await bot.play();
+  const tr = await g.eval(() => window.__trace); let worst = 0;
+  for (const row of tr) { const depth = row[7] - row[6]; if (depth > worst) worst = depth; }
+  assert(worst <= SD + 1.5, 'deepest the runner ever was under the surface: ' + worst.toFixed(1));
+});
+test('L7 splash: entering the water makes ONE splash clone of the water sprite (8 pictures) at the runner, then it disappears', async g => {
+  await begin(g); await g.step(10);
+  assert((await clones(g)).length === 0, 'no clones at the start');
+  await g.setV('Water Level', GROUND + 10); await g.step(2);
+  let cs = await clones(g); assert(cs.length === 1, 'one splash clone: ' + JSON.stringify(cs));
+  const r = await g.sprite('Rescue Runner'); near(cs[0].x, r.x, 0.5, 'at the runner'); near(cs[0].y, GROUND + 10, 3, 'on the water surface');
+  const seen = new Set(); for (let i = 0; i < 24; i++) { cs = await clones(g); for (const c of cs) seen.add(c.costume); await g.step(1); }
+  for (let i = 1; i <= 8; i++) assert(seen.has('splash ' + i), 'splash picture ' + i + ' in ' + [...seen]);
+  assert((await clones(g)).length === 0, 'clone removed afterwards'); await g.step(60);
+  assert((await clones(g)).length === 0, 'no second splash while staying in the water');
+  const sprites = await g.eval(() => vm.runtime.targets.filter(t => t.isOriginal && !t.isStage).map(t => t.sprite.name)); assert(sprites.length === 4, 'still exactly 4 sprites: ' + sprites);
+});
+test('L7 splash again when the runner jumps out and lands back in the water', async g => {
+  await begin(g); await g.setV('Water Level', GROUND + 10); await g.step(40);
+  await g.key(' ', true); await g.step(2); await g.key(' ', false); let n = 0, was = 0;
+  for (let i = 0; i < 70; i++) { await g.step(1); const c = (await clones(g)).length; if (c > 0 && was === 0) n++; was = c; }
+  assert(n >= 1, 'splash when landing back in: ' + n);
+});
+test('L7 the supply is moved if the rising water would cover it, and stays reachable', async g => {
+  await begin(g); await g.step(2); let bad = 0, frames = 0;
+  for (let step = 0; step < 36; step++) {
+    await g.setV('Water Level', -100 + step * 4); await g.step(8);
+    const s = await g.sprite('Emergency Supply'), wl = Number(await g.v('Water Level'));
+    if (s.visible && s.costume.startsWith('supply') && s.ghost === 0 && wl < 140) { frames++; if (s.y < wl - 10 - LAYOUT.BOB - 1) bad++; }
+  }
+  assert(frames > 20, 'supply was around'); assert(bad === 0, 'supply drowned in ' + bad + ' of ' + frames + ' checks');
+});
+test('L7 the background is a bitmap picture and the platform decks are drawn at the platform positions', async g => {
+  const info = await g.eval(() => { const t = vm.runtime.getTargetForStage(); const c = t.getCostumes()[0]; return { n: t.getCostumes().length, name: c.name, fmt: c.dataFormat, res: c.bitmapResolution }; });
+  assert(info.n === 1 && info.fmt === 'png' && info.res === 2, 'backdrop: ' + JSON.stringify(info));
 });
 
 //__MORE_TESTS__

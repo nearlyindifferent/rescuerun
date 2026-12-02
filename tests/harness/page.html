@@ -100,7 +100,7 @@ window.H = {
       if (window.__trace) {
         const tg = n => vm.runtime.targets.find(t => t.getName() === n);
         const s = tg('Emergency Supply'), r = tg('Rescue Runner');
-        window.__trace.push([frame, Number(H.variable('Score')), s.visible ? 1 : 0, +s.x.toFixed(0), +s.y.toFixed(0), +r.x.toFixed(0), +r.y.toFixed(0)]);
+        window.__trace.push([frame, Number(H.variable('Score')), s.visible ? 1 : 0, +s.x.toFixed(0), +s.y.toFixed(0), +r.x.toFixed(0), +r.y.toFixed(0), Number(H.variable('Water Level'))]);
       }
     }
     return frame;

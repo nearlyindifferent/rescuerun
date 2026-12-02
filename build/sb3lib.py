@@ -67,6 +67,9 @@ SPEC = {
     "control_wait_until": {"CONDITION": "bool"},
     "control_repeat_until": {"CONDITION": "bool", "SUBSTACK": "stack"},
     "control_stop": {},
+    "control_create_clone_of": {"CLONE_OPTION": ("menu", "control_create_clone_of_menu", "CLONE_OPTION")},
+    "control_start_as_clone": {},
+    "control_delete_this_clone": {},
     # sensing
     "sensing_touchingobject": {"TOUCHINGOBJECTMENU": ("menu", "sensing_touchingobjectmenu", "TOUCHINGOBJECTMENU")},
     "sensing_keypressed": {"KEY_OPTION": ("menu", "sensing_keyoptions", "KEY_OPTION")},

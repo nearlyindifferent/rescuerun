@@ -25,14 +25,15 @@ BITMAP_RES = 2                       # costumes are stored at 2x for sharpness
 
 def available():
     return all(os.path.exists(os.path.join(INPUT_DIR, f))
-               for f in ("walk_sheet.webp", "poses_sheet.webp", "crate.webp"))
+               for f in ("walk_sheet.webp", "poses_sheet.webp", "crate.webp",
+                         "background.webp", "swim_sheet.webp", "splash_sheet.webp"))
 
 
 def _load(name):
     return Image.open(os.path.join(INPUT_DIR, name)).convert("RGB")
 
 
-def cut_out(im, near_white=236, hole_rule=None):
+def cut_out(im, near_white=236, hole_rule=None, dark_ring_min_area=None):
     """RGB image on white -> RGBA with the white background removed."""
     a = np.asarray(im).astype(int)
     white = (a.min(axis=2) >= near_white)
@@ -46,6 +47,17 @@ def cut_out(im, near_white=236, hole_rule=None):
             comp = labels == i
             ys, xs = np.nonzero(comp)
             if hole_rule(comp.sum(), xs.mean(), ys.mean(), a.shape):
+                bg |= comp
+    if dark_ring_min_area:                         # bubbles, handle holes: white pockets ringed by a dark outline
+        lum = a.mean(axis=2)
+        for i in range(1, n + 1):
+            if i in edge:
+                continue
+            comp = labels == i
+            if comp.sum() < dark_ring_min_area:
+                continue
+            ring = ndimage.binary_dilation(comp, iterations=4) & ~ndimage.binary_dilation(comp, iterations=1)
+            if np.median(lum[ring]) < 95:
                 bg |= comp
     alpha = np.where(bg, 0, 255).astype(np.uint8)
     # soften the edge by one pixel so there is no white halo
@@ -134,14 +146,12 @@ def runner_costumes(target_height=75):
     for i, f in enumerate(walk):
         c = _place(f, s_walk, _helmet_stats(f)[0], canvas_w, canvas_h, cx)
         out.append(("walk %d" % (i + 1), _png(c), cx, canvas_h))
-    return out, len(walk), canvas_h / BITMAP_RES
+    return out, len(walk), canvas_h / BITMAP_RES, (helmet_walk, s_walk)
 
 
 def crate_costumes(width=46, size=56):
     """Pulsing crate frames with a soft glow (and the burst is still the SVG star)."""
-    def hole(area, cx, cy, shape):          # the see-through hole in the carrying handle
-        return area > 2000 and cy < shape[0] * 0.30
-    crate = cut_out(_load("crate.webp"), hole_rule=hole)
+    crate = cut_out(_load("crate.webp"), dark_ring_min_area=1500)     # the hole in the carrying handle
     crate = crate.crop(_bbox(crate))
     px = size * BITMAP_RES
     frames = {}
@@ -161,8 +171,70 @@ def crate_costumes(width=46, size=56):
     return frames, px / 2
 
 
+def swim_costumes(walk_frames, helmet_walk, s_walk, anchor_below_surface):
+    """8 swimming frames.  The rotation centre is `anchor_below_surface` stage px BELOW the water line
+    drawn in the picture, so a runner floating at (Water Level - that) shows its water line on the surface."""
+    frames = split_row(cut_out(_load("swim_sheet.webp"), dark_ring_min_area=100), expected=8)
+    helmet = float(np.median([_helmet_stats(f)[1] for f in frames]))
+    s = s_walk * helmet_walk / helmet
+    canvas_w = int(max(f.width for f in frames) * s + 8)
+    canvas_h = int(max(f.height for f in frames) * s + 2)
+    cx = canvas_w // 2
+    surface_from_bottom = 38 * s                   # the water line in the picture is ~38 source px above the bottom
+    cy = canvas_h - surface_from_bottom + anchor_below_surface * BITMAP_RES
+    out = []
+    for i, f in enumerate(frames):
+        c = _place(f, s, _helmet_stats(f)[0], canvas_w, canvas_h, cx)
+        out.append(("swim %d" % (i + 1), _png(c), cx, cy))
+    return out
+
+
+def splash_costumes(max_width=60):
+    """8 splash frames, widest one `max_width` stage px; rotation centre = the middle of the ripple."""
+    frames = split_row(cut_out(_load("splash_sheet.webp")), expected=8)
+    s = max_width * BITMAP_RES / max(f.width for f in frames)
+    canvas_w = int(max(f.width for f in frames) * s + 4)
+    canvas_h = int(max(f.height for f in frames) * s + 2)
+    cx = canvas_w // 2
+    out = []
+    for i, f in enumerate(frames):
+        nw, nh = round(f.width * s), round(f.height * s)
+        c = Image.new("RGBA", (canvas_w, canvas_h), (0, 0, 0, 0))
+        c.alpha_composite(f.resize((nw, nh), Image.LANCZOS), (int(round(cx - nw / 2)), canvas_h - nh))
+        out.append(("splash %d" % (i + 1), _png(c), cx, canvas_h - 10 * BITMAP_RES))
+    return out
+
+
+def backdrop_png(platforms, ground_y=-115):
+    """The village picture scaled to the 480x360 stage (at 2x) with wooden decks drawn exactly where
+    the scripts let the runner stand.  Roofs are part of the picture, so no deck is drawn for them."""
+    from PIL import ImageDraw
+    W, H = 480 * BITMAP_RES, 360 * BITMAP_RES
+    bg = _load("background.webp").resize((W, H), Image.LANCZOS).convert("RGBA")
+    k = 4                                          # supersample the drawing for smooth edges
+    over = Image.new("RGBA", (W * k, H * k), (0, 0, 0, 0))
+    d = ImageDraw.Draw(over)
+    X = lambda x: (x + 240) * BITMAP_RES * k
+    Y = lambda y: (180 - y) * BITMAP_RES * k
+    line = 3 * BITMAP_RES * k / 2                  # outline width ~3 stage px
+    for name, l, r, top in platforms:
+        if "roof" in name.lower():
+            continue
+        x0, x1, y0, y1 = X(l), X(r), Y(top), Y(top - 11)
+        for bx in (x0 + (x1 - x0) * 0.18, x0 + (x1 - x0) * 0.82):          # brackets under the deck
+            tri = [(bx - 9 * BITMAP_RES * k, y1), (bx + 9 * BITMAP_RES * k, y1), (bx, y1 + 20 * BITMAP_RES * k)]
+            d.polygon(tri, fill="#7a4b22", outline="#2a170a", width=int(line))
+        d.rounded_rectangle([x0, y0, x1, y1], radius=4 * BITMAP_RES * k, fill="#c98b4a", outline="#2a170a", width=int(line))
+        d.rounded_rectangle([x0 + line, y0 + line * 0.9, x1 - line, y0 + line * 0.9 + 3.5 * BITMAP_RES * k], radius=2 * BITMAP_RES * k, fill="#efc084")
+        for px in np.linspace(x0, x1, 5)[1:-1]:                              # plank seams
+            d.line([px, y0 + line + 4 * BITMAP_RES * k, px, y1 - line * 0.6], fill="#8a5a2c", width=int(line * 0.5))
+    over = over.resize((W, H), Image.LANCZOS)
+    bg.alpha_composite(over)
+    return _png(bg.convert("RGB")), W // 2, H // 2
+
+
 if __name__ == "__main__":
-    rc, n, h = runner_costumes()
+    rc, n, h, _ = runner_costumes()
     print("runner costumes:", [c[0] for c in rc], "walk frames:", n, "canvas height (stage px):", h)
     cf, c = crate_costumes()
     print("crate frames:", list(cf))

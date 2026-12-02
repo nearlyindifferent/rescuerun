@@ -277,8 +277,8 @@ def hud(n):
         '<text x="%d" y="32" font-family="Sans Serif" font-size="12" font-weight="bold" fill="#9fd8ff">SUPPLIES</text>' % (ox + 54)
         + '<text x="%d" y="36" font-family="Marker" font-size="25" fill="%s" text-anchor="end">%d/%d</text>' % (ox + 202, "#ffd23f" if n < SUPPLIES_TO_WIN else "#7dff9a", n, SUPPLIES_TO_WIN)
         + pips
-        + '<rect x="352" y="6" width="124" height="22" rx="11" fill="#0f2f57" fill-opacity="0.8"/>'
-        + '<text x="414" y="21" font-family="Sans Serif" font-size="9.5" font-weight="bold" fill="#ffffff" text-anchor="middle">ARROWS move - SPACE jump</text>')
+        + '<rect x="150" y="333" width="180" height="20" rx="10" fill="#0f2f57" fill-opacity="0.82"/>'
+        + '<text x="240" y="347" font-family="Sans Serif" font-size="10.5" font-weight="bold" fill="#ffffff" text-anchor="middle">ARROWS move - SPACE jump</text>')
     return svg_doc(480, 360, inner)
 
 
