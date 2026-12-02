@@ -3,6 +3,8 @@ from sb3lib import *
 from layout import *
 import art
 import audio
+import imported_art
+import layout
 
 
 # ---- tiny helpers so the scripts below read like Scratch blocks ----
@@ -120,8 +122,16 @@ def build():
 
     # ---------------- Sprite 1: Rescue Runner ----------------
     runner = P.sprite("Rescue Runner")
-    for nm, d in art.runner_costumes().items():
-        runner.add_costume(nm, d, "svg", art.RW / 2, art.RH)     # rotation centre = feet
+    if imported_art.available():                              # artwork made with an image generator (art_input/)
+        costumes, n_walk, _ = imported_art.runner_costumes()
+        layout.WALK_FRAMES = n_walk
+        for nm, png, rx, ry in costumes:
+            runner.add_costume(nm, png, "png", rx, ry, resolution=imported_art.BITMAP_RES)   # rotation centre = feet
+    else:                                                     # built-in vector artwork
+        layout.WALK_FRAMES = 6
+        for nm, d in art.runner_costumes().items():
+            runner.add_costume(nm, d, "svg", art.RW / 2, art.RH)     # rotation centre = feet
+    N_WALK = layout.WALK_FRAMES
     runner.props.update(layerOrder=3, x=RUNNER_START_X, y=GROUND_Y, rotationStyle="left-right")
     for nm in ["Floor Y", "On Ground", "Moving", "Speed", "Walk Frame", "Was Wet"]:
         runner.add_variable(nm, 0)
@@ -212,19 +222,26 @@ def build():
         IFELSE(EQ(var("On Ground"), 0), [
             IFELSE(GT(var("Vertical Speed"), 0), [costume("jump")], [costume("fall")])],
             [IFELSE(EQ(var("Moving"), 1), [
-                chg("Walk Frame", 1),
-                costume(JOIN("walk ", ADD(1, MOD(MATH("floor", DIV(var("Walk Frame"), 2)), 6))))],
+                chg("Walk Frame", DIV(var("Speed"), WALK_SPEED)),
+                costume(JOIN("walk ", ADD(1, MOD(MATH("floor", var("Walk Frame")), N_WALK))))],
                 [costume("idle"), setv("Walk Frame", 0)])]),
         IFELSE(LT(Y(), var("Water Level")),
                [blk("looks_seteffectto", fields={"EFFECT": "brightness"}, VALUE=-18),
                 IF(EQ(var("Was Wet"), 0), [play("splash"), setv("Was Wet", 1)])],
                [blk("looks_seteffectto", fields={"EFFECT": "brightness"}, VALUE=0), setv("Was Wet", 0)]),
-    ], comment="Jumping, falling, walking (6 pictures in a loop) or standing still. A runner standing in the water looks darker and wet.")
+    ], comment="Jumping, falling, walking (a loop of walking pictures, one per step of the feet) or standing still. A runner standing in the water looks darker and wet.")
 
     # ---------------- Sprite 2: Emergency Supply ----------------
     supply = P.sprite("Emergency Supply")
-    for nm, d in art.supply_costumes().items():
-        supply.add_costume(nm, d, "svg", art.SW / 2, art.SW / 2)
+    svg_supply = art.supply_costumes()
+    if imported_art.available():
+        crate_png, crate_c = imported_art.crate_costumes()
+        for nm, png in crate_png.items():
+            supply.add_costume(nm, png, "png", crate_c, crate_c, resolution=imported_art.BITMAP_RES)
+        supply.add_costume("burst", svg_supply["burst"], "svg", art.SW / 2, art.SW / 2)
+    else:
+        for nm, d in svg_supply.items():
+            supply.add_costume(nm, d, "svg", art.SW / 2, art.SW / 2)
     supply.props.update(layerOrder=2, visible=False)
     for nm in ["Spot Index", "Last Spot", "Tries", "Spot OK", "Bob", "Base Y"]:
         supply.add_variable(nm, 0)

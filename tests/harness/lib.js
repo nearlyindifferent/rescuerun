@@ -3,8 +3,21 @@ const path = require('path');
 const fs = require('fs');
 const { chromium } = require('playwright');
 
+// Use whichever Chromium is installed (the Playwright-matched build may not be present).
+function chromiumPath() {
+  if (process.env.CHROMIUM_PATH) return process.env.CHROMIUM_PATH;
+  const root = '/opt/pw-browsers';
+  if (!fs.existsSync(root)) return undefined;
+  for (const d of fs.readdirSync(root).filter(d => /^chromium-\d+$/.test(d)).sort().reverse())
+    for (const sub of ['chrome-linux64/chrome', 'chrome-linux/chrome']) {
+      const p = path.join(root, d, sub); if (fs.existsSync(p)) return p;
+    }
+  return undefined;
+}
+
 async function openGame(sb3Path, seed = Number(process.env.SEED || 1)) {
   const browser = await chromium.launch({
+    executablePath: chromiumPath(),
     args: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'],
   });
   const page = await browser.newPage({ viewport: { width: 480, height: 360 } });
@@ -41,4 +54,4 @@ async function openGame(sb3Path, seed = Number(process.env.SEED || 1)) {
   };
   return g;
 }
-module.exports = { openGame };
+module.exports = { openGame, chromiumPath };

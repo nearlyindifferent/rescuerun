@@ -29,11 +29,11 @@ PLATFORMS = [
     ("Upper right",      98,  192,  95),
 ]
 
-# Supply geometry.  The runner is 78 px tall; a supply's glow reaches GLOW px from
+# Supply geometry.  The runner is ~79 px tall; a supply's glow reaches GLOW px from
 # its centre and bobs +-BOB px.  With HOVER = 40 a platform supply is easy to grab
 # while standing on that platform, but a runner standing on the level below (70 px
 # lower, helmet at +8) cannot touch it: 40 - 22 - 3 = 15 px above the platform.
-RUNNER_HEIGHT = 78
+RUNNER_HEIGHT = 79
 GLOW = 22
 BOB = 3
 # a spot is "within reach of the runner's body" when (spot y - runner feet y) is in:
@@ -58,3 +58,5 @@ SCREEN_EDGE = 225        # the runner cannot walk past this x
 RUNNER_START_X = -10      # open street (nothing low overhead), centre of the screen
 
 ONE_LEVEL = 170          # the next supply is at most this far (up/down) from the runner: about two balcony levels (70 px each)
+
+WALK_FRAMES = 12          # pictures in the walking cycle (set from the artwork when it is imported)

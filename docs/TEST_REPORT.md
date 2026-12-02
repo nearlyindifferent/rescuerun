@@ -10,6 +10,8 @@
 
 Limitation (honest note): I could not drive the hosted editor at scratch.mit.edu from this environment, and sound output cannot be *heard* here; sounds were checked by decoding every WAV in a browser audio engine and by logging when each sound is played.
 
+Artwork note: the runner and supply crate use image-generator PNG sheets (`art_input/`), processed by `build/imported_art.py`; all 56 tests also pass with these costumes (12-frame walk cycle verified).
+
 ## Features verified
 | Area | Verified |
 |---|---|

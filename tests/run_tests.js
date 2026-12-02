@@ -87,13 +87,13 @@ test('L2 right/left arrows move at walking speed and face the right way', async 
   r = await g.sprite('Rescue Runner');
   near(r.x, x0 + 50, 0.01, 'moved back'); assert(r.direction === -90, 'faces left');
 });
-test('L2 walk animation cycles through 6 frames; idle when stopped', async g => {
+test('L2 walk animation cycles through every walking picture; idle when stopped', async g => {
   await begin(g);
   await g.key('ArrowRight', true);
   const seen = new Set();
-  for (let i = 0; i < 24; i++) { await g.step(1); seen.add((await g.sprite('Rescue Runner')).costume); }
+  for (let i = 0; i < 40; i++) { await g.step(1); seen.add((await g.sprite('Rescue Runner')).costume); }
   await g.key('ArrowRight', false); await g.step(2);
-  for (let i = 1; i <= 6; i++) assert(seen.has('walk ' + i), 'saw walk ' + i + ' in ' + [...seen]);
+  for (let i = 1; i <= LAYOUT.WALK_FRAMES; i++) assert(seen.has('walk ' + i), 'saw walk ' + i + ' in ' + [...seen]);
   assert((await g.sprite('Rescue Runner')).costume === 'idle', 'idle when stopped');
 });
 test('L2 runner cannot leave the screen sideways', async g => {
